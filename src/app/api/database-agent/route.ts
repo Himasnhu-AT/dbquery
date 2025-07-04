@@ -10,6 +10,19 @@ if (!DATABASE_URL) {
 
 let agent: DatabaseAgent | null = null;
 
+function convertBigIntToString(obj: any): any {
+  if (typeof obj === "bigint") {
+    return obj.toString();
+  } else if (Array.isArray(obj)) {
+    return obj.map(convertBigIntToString);
+  } else if (obj && typeof obj === "object") {
+    return Object.fromEntries(
+      Object.entries(obj).map(([k, v]) => [k, convertBigIntToString(v)]),
+    );
+  }
+  return obj;
+}
+
 function getAgent(): DatabaseAgent {
   if (!agent) {
     agent = new DatabaseAgent(DATABASE_URL!, OLLAMA_HOST);
@@ -19,7 +32,7 @@ function getAgent(): DatabaseAgent {
 
 export async function POST(request: Request) {
   try {
-    const { query, action, model = "llama3.1" } = await request.json();
+    const { query, action, model = "llama3.2:1b" } = await request.json();
 
     if (!query && action !== "schema") {
       return Response.json({ error: "Query is required" }, { status: 400 });
@@ -38,7 +51,8 @@ export async function POST(request: Request) {
 
       case "execute":
         const result = await dbAgent.executeQuery(query);
-        return Response.json({ result });
+        const safeResult = convertBigIntToString(result);
+        return Response.json({ result: safeResult });
 
       default:
         return Response.json({ error: "Invalid action" }, { status: 400 });

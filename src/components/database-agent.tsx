@@ -61,7 +61,7 @@ export default function DatabaseAgent() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [schema, setSchema] = useState<DatabaseSchema | null>(null);
-  const [selectedModel, setSelectedModel] = useState("llama3.1");
+  const [selectedModel, setSelectedModel] = useState("llama3.2:1b");
   const [activeTab, setActiveTab] = useState<"chat" | "schema" | "execute">(
     "chat",
   );
@@ -259,8 +259,7 @@ export default function DatabaseAgent() {
                     <SelectValue placeholder="Select model" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="llama3.1">Llama 3.1</SelectItem>
-                    <SelectItem value="llama3.2">Llama 3.2</SelectItem>
+                    <SelectItem value="llama3.2:1b">Llama 3.2:1b</SelectItem>
                     <SelectItem value="codellama">CodeLlama</SelectItem>
                     <SelectItem value="mistral">Mistral</SelectItem>
                   </SelectContent>

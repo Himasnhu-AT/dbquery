@@ -14,7 +14,7 @@ A Next.js application that uses Prisma to analyze your database schema and provi
 ## Prerequisites
 
 1. **Node.js 18+** installed
-2. **Ollama** running locally with a model (e.g., llama3.1)
+2. **Ollama** running locally with a model (e.g., llama3.2:1b)
 3. **Database** connection (PostgreSQL, MySQL, or SQLite)
 
 ## Quick Setup
@@ -26,7 +26,7 @@ A Next.js application that uses Prisma to analyze your database schema and provi
 curl -fsSL https://ollama.ai/install.sh | sh
 
 # Pull a model (choose one)
-ollama pull llama3.1
+ollama pull llama3.2:1b
 ollama pull codellama
 ollama pull mistral
 ```
@@ -145,7 +145,7 @@ database-ai-agent/
 
 The application supports various Ollama models:
 
-- **llama3.1**: General purpose, good for explanations
+- **llama3.2:1b**: General purpose, good for explanations
 - **codellama**: Specialized for code and SQL
 - **mistral**: Fast and efficient
 - **llama3.2**: Latest version with improvements
