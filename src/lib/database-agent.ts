@@ -1,0 +1,301 @@
+// lib/database-agent.ts
+import { PrismaClient } from "@prisma/client";
+import { Ollama } from "ollama";
+
+export interface DatabaseSchema {
+  tables: {
+    name: string;
+    columns: {
+      name: string;
+      type: string;
+      nullable: boolean;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      defaultValue?: any;
+      isPrimaryKey: boolean;
+      isForeignKey: boolean;
+      referencedTable?: string;
+      referencedColumn?: string;
+    }[];
+    indexes: {
+      name: string;
+      columns: string[];
+      unique: boolean;
+    }[];
+  }[];
+  relationships: {
+    table: string;
+    column: string;
+    referencedTable: string;
+    referencedColumn: string;
+    type: "ONE_TO_ONE" | "ONE_TO_MANY" | "MANY_TO_ONE" | "MANY_TO_MANY";
+  }[];
+}
+
+export class DatabaseAgent {
+  private prisma: PrismaClient;
+  private ollama: Ollama;
+  private schema: DatabaseSchema | null = null;
+
+  constructor(
+    databaseUrl: string,
+    ollamaHost: string = "http://localhost:11434",
+  ) {
+    // Initialize Prisma with the provided database URL
+    this.prisma = new PrismaClient({
+      datasources: {
+        db: {
+          url: databaseUrl,
+        },
+      },
+    });
+
+    this.ollama = new Ollama({ host: ollamaHost });
+  }
+
+  // Fetch and cache the database schema
+  async fetchDatabaseSchema(): Promise<DatabaseSchema> {
+    if (this.schema) {
+      return this.schema;
+    }
+
+    try {
+      // Get all tables
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tables = await this.prisma.$queryRaw<any[]>`
+        SELECT
+          table_name,
+          column_name,
+          data_type,
+          is_nullable,
+          column_default,
+          constraint_name,
+          constraint_type
+        FROM information_schema.columns c
+        LEFT JOIN information_schema.key_column_usage kcu
+          ON c.table_name = kcu.table_name AND c.column_name = kcu.column_name
+        LEFT JOIN information_schema.table_constraints tc
+          ON kcu.constraint_name = tc.constraint_name
+        WHERE c.table_schema = 'public'
+        ORDER BY c.table_name, c.ordinal_position;
+      `;
+
+      // Get foreign key relationships
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const foreignKeys = await this.prisma.$queryRaw<any[]>`
+        SELECT
+          kcu.table_name,
+          kcu.column_name,
+          ccu.table_name AS foreign_table_name,
+          ccu.column_name AS foreign_column_name,
+          tc.constraint_name
+        FROM information_schema.table_constraints AS tc
+        JOIN information_schema.key_column_usage AS kcu
+          ON tc.constraint_name = kcu.constraint_name
+        JOIN information_schema.constraint_column_usage AS ccu
+          ON ccu.constraint_name = tc.constraint_name
+        WHERE tc.constraint_type = 'FOREIGN KEY';
+      `;
+
+      // Get indexes
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const indexes = await this.prisma.$queryRaw<any[]>`
+        SELECT
+          schemaname,
+          tablename,
+          indexname,
+          indexdef
+        FROM pg_indexes
+        WHERE schemaname = 'public';
+      `;
+
+      // Process the raw data into our schema format
+      const processedSchema = this.processSchemaData(
+        tables,
+        foreignKeys,
+        indexes,
+      );
+      this.schema = processedSchema;
+
+      return processedSchema;
+    } catch (error) {
+      console.error("Error fetching database schema:", error);
+      throw new Error("Failed to fetch database schema");
+    }
+  }
+
+  private processSchemaData(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    tables: any[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    foreignKeys: any[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    indexes: any[],
+  ): DatabaseSchema {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tableMap = new Map<string, any>();
+
+    // Group columns by table
+    tables.forEach((row) => {
+      const tableName = row.table_name;
+      if (!tableMap.has(tableName)) {
+        tableMap.set(tableName, {
+          name: tableName,
+          columns: [],
+          indexes: [],
+        });
+      }
+
+      const table = tableMap.get(tableName);
+      const fk = foreignKeys.find(
+        (fk) =>
+          fk.table_name === tableName && fk.column_name === row.column_name,
+      );
+
+      table.columns.push({
+        name: row.column_name,
+        type: row.data_type,
+        nullable: row.is_nullable === "YES",
+        defaultValue: row.column_default,
+        isPrimaryKey: row.constraint_type === "PRIMARY KEY",
+        isForeignKey: !!fk,
+        referencedTable: fk?.foreign_table_name,
+        referencedColumn: fk?.foreign_column_name,
+      });
+    });
+
+    // Add indexes
+    indexes.forEach((idx) => {
+      const table = tableMap.get(idx.tablename);
+      if (table) {
+        // Parse index definition to extract columns
+        const columns = this.parseIndexColumns(idx.indexdef);
+        table.indexes.push({
+          name: idx.indexname,
+          columns,
+          unique: idx.indexdef.includes("UNIQUE"),
+        });
+      }
+    });
+
+    // Build relationships
+    const relationships = foreignKeys.map((fk) => ({
+      table: fk.table_name,
+      column: fk.column_name,
+      referencedTable: fk.foreign_table_name,
+      referencedColumn: fk.foreign_column_name,
+      type: "MANY_TO_ONE" as const, // Simplified, could be enhanced
+    }));
+
+    return {
+      tables: Array.from(tableMap.values()),
+      relationships,
+    };
+  }
+
+  private parseIndexColumns(indexDef: string): string[] {
+    // Simple regex to extract column names from index definition
+    const match = indexDef.match(/\(([^)]+)\)/);
+    if (match) {
+      return match[1].split(",").map((col) => col.trim().replace(/"/g, ""));
+    }
+    return [];
+  }
+
+  // Generate a human-readable schema description
+  private generateSchemaDescription(schema: DatabaseSchema): string {
+    let description = "Database Schema:\n\n";
+
+    schema.tables.forEach((table) => {
+      description += `Table: ${table.name}\n`;
+      description += "Columns:\n";
+
+      table.columns.forEach((col) => {
+        description += `  - ${col.name} (${col.type})`;
+        if (col.isPrimaryKey) description += " [PRIMARY KEY]";
+        if (col.isForeignKey)
+          description += ` [FOREIGN KEY -> ${col.referencedTable}.${col.referencedColumn}]`;
+        if (!col.nullable) description += " [NOT NULL]";
+        description += "\n";
+      });
+
+      if (table.indexes.length > 0) {
+        description += "Indexes:\n";
+        table.indexes.forEach((idx) => {
+          description += `  - ${idx.name} (${idx.columns.join(", ")})`;
+          if (idx.unique) description += " [UNIQUE]";
+          description += "\n";
+        });
+      }
+
+      description += "\n";
+    });
+
+    if (schema.relationships.length > 0) {
+      description += "Relationships:\n";
+      schema.relationships.forEach((rel) => {
+        description += `  - ${rel.table}.${rel.column} -> ${rel.referencedTable}.${rel.referencedColumn} (${rel.type})\n`;
+      });
+    }
+
+    return description;
+  }
+
+  // Main query method
+  async query(userQuery: string, model: string = "llama3.1"): Promise<string> {
+    try {
+      // Ensure we have the schema
+      const schema = await this.fetchDatabaseSchema();
+      const schemaDescription = this.generateSchemaDescription(schema);
+
+      // Create the prompt
+      const prompt = `
+You are a database expert assistant. You have access to the following database schema:
+
+${schemaDescription}
+
+User Question: ${userQuery}
+
+Please provide a helpful response based on the database schema. If the user is asking for SQL queries, provide them. If they're asking about the structure, explain it clearly. If they're asking about relationships or data modeling, provide insights based on the schema.
+
+Response:`;
+
+      // Query Ollama
+      const response = await this.ollama.chat({
+        model: model,
+        messages: [
+          {
+            role: "user",
+            content: prompt,
+          },
+        ],
+      });
+
+      return response.message.content;
+    } catch (error) {
+      console.error("Error processing query:", error);
+      throw new Error("Failed to process query");
+    }
+  }
+
+  // Execute SQL queries (use with caution)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async executeQuery(sql: string): Promise<any> {
+    try {
+      const result = await this.prisma.$queryRawUnsafe(sql);
+      return result;
+    } catch (error) {
+      console.error("Error executing query:", error);
+      throw new Error("Failed to execute query");
+    }
+  }
+
+  // Get schema as JSON
+  async getSchemaAsJson(): Promise<DatabaseSchema> {
+    return await this.fetchDatabaseSchema();
+  }
+
+  // Cleanup
+  async disconnect(): Promise<void> {
+    await this.prisma.$disconnect();
+  }
+}

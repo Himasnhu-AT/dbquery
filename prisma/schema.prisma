@@ -1,0 +1,9 @@
+generator client {
+  provider = "prisma-client-js"
+  // Remove the custom output to use default location
+}
+
+datasource db {
+  provider = "postgresql" // Change to "mysql" or "sqlite" based on your database
+  url      = env("DATABASE_URL")
+}
