@@ -57,14 +57,17 @@ export class DatabaseAgent {
 
   // Fetch and cache the database schema
   async fetchDatabaseSchema(): Promise<DatabaseSchema> {
+    console.log("Fetching database schema...");
     if (this.schema) {
+      console.log("Schema already cached. Returning cached schema.");
       return this.schema;
     }
 
     try {
-      // Try the detailed approach first
+      console.log("Attempting detailed schema fetch.");
       const processedSchema = await this.fetchDetailedSchema();
       this.schema = processedSchema;
+      console.log("Detailed schema fetched successfully.");
       return processedSchema;
     } catch (error) {
       console.warn(
@@ -72,10 +75,11 @@ export class DatabaseAgent {
         error,
       );
 
-      // Fallback to simpler approach
       try {
+        console.log("Attempting simple schema fetch.");
         const processedSchema = await this.fetchSimpleSchema();
         this.schema = processedSchema;
+        console.log("Simple schema fetched successfully.");
         return processedSchema;
       } catch (fallbackError) {
         console.error("All schema fetching methods failed:", fallbackError);
@@ -85,6 +89,7 @@ export class DatabaseAgent {
   }
 
   private async fetchDetailedSchema(): Promise<DatabaseSchema> {
+    console.log("Executing detailed schema queries...");
     // Get all tables and columns with proper aliases
     const tables = await this.prisma.$queryRaw<any[]>`
       SELECT
@@ -106,6 +111,7 @@ export class DatabaseAgent {
       WHERE c.table_schema = 'public'
       ORDER BY c.table_name, c.ordinal_position;
     `;
+    console.log("Fetched table and column info.");
 
     // Get foreign key relationships
     const foreignKeys = await this.prisma.$queryRaw<any[]>`
@@ -123,10 +129,12 @@ export class DatabaseAgent {
       WHERE tc.constraint_type = 'FOREIGN KEY'
       AND tc.table_schema = 'public';
     `;
+    console.log("Fetched foreign key relationships.");
 
     // Get indexes with error handling for different database types
     let indexes: any[] = [];
     try {
+      console.log("Attempting to fetch indexes.");
       indexes = await this.prisma.$queryRaw<any[]>`
         SELECT
           schemaname,
@@ -136,6 +144,7 @@ export class DatabaseAgent {
         FROM pg_indexes
         WHERE schemaname = 'public';
       `;
+      console.log("Fetched indexes.");
     } catch (indexError) {
       console.warn(
         "Could not fetch indexes (might not be PostgreSQL):",
@@ -149,6 +158,7 @@ export class DatabaseAgent {
   }
 
   private async fetchSimpleSchema(): Promise<DatabaseSchema> {
+    console.log("Executing simple schema query...");
     // Simplified approach - just get basic table and column info
     const tables = await this.prisma.$queryRaw<any[]>`
       SELECT
@@ -161,6 +171,7 @@ export class DatabaseAgent {
       WHERE table_schema = 'public'
       ORDER BY table_name, ordinal_position;
     `;
+    console.log("Fetched simple table and column info.");
 
     const tableMap = new Map<string, any>();
 
@@ -199,6 +210,7 @@ export class DatabaseAgent {
     foreignKeys: any[],
     indexes: any[],
   ): DatabaseSchema {
+    console.log("Processing schema data...");
     const tableMap = new Map<string, any>();
 
     // Group columns by table
@@ -252,6 +264,7 @@ export class DatabaseAgent {
       referencedColumn: fk.foreign_column_name,
       type: "MANY_TO_ONE" as const, // Simplified, could be enhanced
     }));
+    console.log("Schema data processed.");
 
     return {
       tables: Array.from(tableMap.values()),
@@ -260,16 +273,21 @@ export class DatabaseAgent {
   }
 
   private parseIndexColumns(indexDef: string): string[] {
+    console.log("Parsing index columns from definition:", indexDef);
     // Simple regex to extract column names from index definition
     const match = indexDef.match(/\(([^)]+)\)/);
     if (match) {
-      return match[1].split(",").map((col) => col.trim().replace(/"/g, ""));
+      const columns = match[1].split(",").map((col) => col.trim().replace(/"/g, ""));
+      console.log("Extracted index columns:", columns);
+      return columns;
     }
+    console.log("No index columns found.");
     return [];
   }
 
   // Generate a human-readable schema description
   private generateSchemaDescription(schema: DatabaseSchema): string {
+    console.log("Generating schema description...");
     let description = "Database Schema:\n\n";
 
     schema.tables.forEach((table) => {
@@ -304,6 +322,7 @@ export class DatabaseAgent {
       });
     }
 
+    console.log("Schema description generated.");
     return description;
   }
 
@@ -311,11 +330,12 @@ export class DatabaseAgent {
     userQuery: string,
     model: string = "llama3.2:1b",
   ): Promise<string> {
+    console.log("Generating SQL for query:", userQuery);
     const schema = await this.fetchDatabaseSchema();
     const schemaDescription = this.generateSchemaDescription(schema);
 
     const prompt = `
-You are a database expert assistant. Based on the following database schema, write a single, executable SQL query to answer the user's question.
+YouYou are a database expert assistant. Based on the following database schema, write a single, executable SQL query to answer the user's question.
 
 - Only return the SQL query.
 - Do not add any explanation, commentary, or markdown formatting like \`\`\`sql.
@@ -328,11 +348,13 @@ User Question: ${userQuery}
 
 SQL Query:`;
 
+    console.log("Sending prompt to Ollama for SQL generation:", prompt);
     const response = await this.ollama.chat({
       model: model,
       messages: [{ role: "user", content: prompt }],
     });
 
+    console.log("Ollama response for SQL generation:", response.message.content);
     return response.message.content
       .replace(/```sql/g, "")
       .replace(/```/g, "")
@@ -343,19 +365,22 @@ SQL Query:`;
     sql: string,
     model: string = "llama3.2:1b",
   ): Promise<string> {
+    console.log("Explaining SQL query:", sql);
     const prompt = `
-You are a database expert assistant. Explain the following SQL query in a single, concise sentence. Describe what it does from a business perspective, not the technical implementation.
+YouYou are a database expert assistant. Explain the following SQL query in a single, concise sentence. Describe what it does from a business perspective, not the technical implementation.
 
 SQL Query:
 ${sql}
 
 Explanation:`;
 
+    console.log("Sending prompt to Ollama for SQL explanation:", prompt);
     const response = await this.ollama.chat({
       model: model,
       messages: [{ role: "user", content: prompt }],
     });
 
+    console.log("Ollama response for SQL explanation:", response.message.content);
     return response.message.content.trim();
   }
 
@@ -364,12 +389,14 @@ Explanation:`;
     userQuery: string,
     model: string = "llama3.2:1b",
   ): Promise<string> {
+    console.log("Executing and interpreting SQL query:", sql, "for user query:", userQuery);
     const queryResult = await this.executeQuery(sql);
+    console.log("Query execution result:", JSON.stringify(queryResult, null, 2));
     const schema = await this.fetchDatabaseSchema();
     const schemaDescription = this.generateSchemaDescription(schema);
 
     const prompt = `
-You are a database expert assistant.
+YouYou are a database expert assistant.
 The user asked the following question: "${userQuery}".
 Based on this, the following SQL query was executed:
 \`\`\`sql
@@ -390,32 +417,38 @@ Provide a comprehensive, user-friendly answer to the original question based on 
 
 Answer:`;
 
+    console.log("Sending prompt to Ollama for interpretation:", prompt);
     const response = await this.ollama.chat({
       model: model,
       messages: [{ role: "user", content: prompt }],
     });
 
+    console.log("Ollama response for interpretation:", response.message.content);
     return response.message.content;
   }
 
   // Execute SQL queries (use with caution)
   async executeQuery(sql: string): Promise<any> {
+    console.log("Executing raw SQL query:", sql);
     try {
       const result = await this.prisma.$queryRawUnsafe(sql);
+      console.log("Raw SQL query executed successfully.");
       return result;
     } catch (error) {
-      console.error("Error executing query:", error);
+      console.error("Error executing raw SQL query:", error);
       throw new Error("Failed to execute query");
     }
   }
 
   // Get schema as JSON
   async getSchemaAsJson(): Promise<DatabaseSchema> {
+    console.log("Getting schema as JSON.");
     return await this.fetchDatabaseSchema();
   }
 
   // Cleanup
   async disconnect(): Promise<void> {
+    console.log("Disconnecting Prisma client.");
     await this.prisma.$disconnect();
   }
 }

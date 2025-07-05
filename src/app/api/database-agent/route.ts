@@ -34,72 +34,65 @@ function getAgent(databaseUrl: string, ollamaHost: string): DatabaseAgent {
 
 export async function POST(request: Request) {
   try {
-    const {
-      query,
-      action,
-      model = "llama3.2:1b",
-      sql,
-      databaseUrl,
-      ollamaHost,
-    } = await request.json();
+    const requestBody = await request.json();
+    console.log("API Request Body:", JSON.stringify(requestBody, null, 2));
+
+    const { query, action, model = "llama3.2:1b", sql, databaseUrl, ollamaHost } = requestBody;
 
     if (!databaseUrl) {
-      return Response.json(
-        { error: "Database URL is required" },
-        { status: 400 },
-      );
+      console.error("Error: Database URL is required");
+      return Response.json({ error: "Database URL is required" }, { status: 400 });
     }
 
     const dbAgent = getAgent(databaseUrl, ollamaHost || OLLAMA_HOST);
 
-    if (
-      !query &&
-      action !== "schema" &&
-      action !== "execute" &&
-      action !== "executeAndInterpret"
-    ) {
-      return Response.json({ error: "Query is required" }, { status: 400 });
+    if (!query && action !== "schema" && action !== "execute" && action !== "executeAndInterpret" && action !== "explainSql") {
+      console.error("Error: Query or SQL is required for action:", action);
+      return Response.json({ error: "Query or SQL is required" }, { status: 400 });
     }
 
     switch (action) {
       case "generateSql":
+        console.log("Action: generateSql - Query:", query);
         const generatedSql = await dbAgent.generateSql(query, model);
+        console.log("Generated SQL:", generatedSql);
         return Response.json({ sql: generatedSql });
 
       case "explainSql":
+        console.log("Action: explainSql - SQL:", sql);
         if (!sql) {
-          return Response.json(
-            { error: "SQL query is required for explanation" },
-            { status: 400 },
-          );
+          console.error("Error: SQL query is required for explanation");
+          return Response.json({ error: "SQL query is required for explanation" }, { status: 400 });
         }
         const explanation = await dbAgent.explainSql(sql, model);
+        console.log("SQL Explanation:", explanation);
         return Response.json({ explanation });
 
+      case "execute":
+        console.log("Action: execute - Query:", query);
+        const result = await dbAgent.executeQuery(query);
+        const safeResult = convertBigIntToString(result);
+        console.log("Execution Result:", safeResult);
+        return Response.json({ result: safeResult });
+
       case "executeAndInterpret":
+        console.log("Action: executeAndInterpret - SQL:", sql, "User Query:", query);
         if (!sql) {
-          return Response.json(
-            { error: "SQL query is required for execution and interpretation" },
-            { status: 400 },
-          );
+          console.error("Error: SQL query is required for execution and interpretation");
+          return Response.json({ error: "SQL query is required for execution and interpretation" }, { status: 400 });
         }
-        const interpretation = await dbAgent.executeAndInterpret(
-          sql,
-          query,
-          model,
-        );
+        const interpretation = await dbAgent.executeAndInterpret(sql, query, model);
+        console.log("Interpretation Result:", interpretation);
         return Response.json({ interpretation });
 
       case "schema":
+        console.log("Action: schema");
         const schema = await dbAgent.getSchemaAsJson();
+        console.log("Schema fetched successfully.");
         return Response.json({ schema });
 
-      case "execute":
-        const result = await dbAgent.executeQuery(query);
-        const safeResult = convertBigIntToString(result);
-        return Response.json({ result: safeResult });
-
       default:
+        console.error("Error: Invalid action:", action);
         return Response.json({ error: "Invalid action" }, { status: 400 });
     }
   } catch (error) {

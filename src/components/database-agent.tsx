@@ -54,6 +54,9 @@ interface Message {
   type: "user" | "assistant";
   content: string;
   timestamp: Date;
+  sql?: string; // Optional: for assistant messages containing generated SQL
+  explanation?: string; // Optional: for assistant messages containing SQL explanation
+  originalQuery?: string; // Optional: for assistant messages to store the original user query
 }
 
 interface DatabaseAgentProps {
@@ -75,8 +78,6 @@ export default function DatabaseAgent({
   const [activeTab, setActiveTab] = useState<"chat" | "schema" | "execute">(
     "chat",
   );
-  const [generatedSql, setGeneratedSql] = useState<string | null>(null);
-  const [sqlExplanation, setSqlExplanation] = useState<string | null>(null);
 
   useEffect(() => {
     fetchSchema();
@@ -123,8 +124,6 @@ export default function DatabaseAgent({
 
     setMessages((prev) => [...prev, userMessage]);
     setLoading(true);
-    setGeneratedSql(null);
-    setSqlExplanation(null);
 
     try {
       // Step 1: Generate SQL
@@ -144,7 +143,6 @@ export default function DatabaseAgent({
         throw new Error("Failed to generate SQL");
       }
       const { sql } = await generateSqlResponse.json();
-      setGeneratedSql(sql);
 
       // Step 2: Explain SQL
       const explainSqlResponse = await fetch("/api/database-agent", {
@@ -163,13 +161,15 @@ export default function DatabaseAgent({
         throw new Error("Failed to explain SQL");
       }
       const { explanation } = await explainSqlResponse.json();
-      setSqlExplanation(explanation);
 
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         type: "assistant",
         content: `I've generated the following SQL query for your request:\n\n\`\`\`sql\n${sql}\n\`\`\`\n\nExplanation: ${explanation}\n\nWould you like me to execute this query?`,
         timestamp: new Date(),
+        sql: sql,
+        explanation: explanation,
+        originalQuery: query,
       };
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (error) {
@@ -186,17 +186,15 @@ export default function DatabaseAgent({
     }
   };
 
-  const handleExecute = async () => {
-    if (!generatedSql) return;
-
+  const handleExecute = async (sqlToExecute: string, originalQuery: string) => {
     setLoading(true);
     try {
       const response = await fetch("/api/database-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          query,
-          sql: generatedSql,
+          query: originalQuery,
+          sql: sqlToExecute,
           action: "executeAndInterpret",
           model: selectedModel,
           databaseUrl,
@@ -216,8 +214,6 @@ export default function DatabaseAgent({
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, assistantMessage]);
-      setGeneratedSql(null);
-      setSqlExplanation(null);
     } catch (error) {
       const errorMessage: Message = {
         id: (Date.now() + 2).toString(),
@@ -381,6 +377,31 @@ export default function DatabaseAgent({
                         <pre className="whitespace-pre-wrap font-sans">
                           {message.content}
                         </pre>
+                        {message.type === "assistant" && message.sql && (
+                          <div className="mt-2 flex gap-2">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setQuery(message.sql || "")}
+                            >
+                              Edit SQL
+                            </Button>
+                            <Button
+                              variant="default"
+                              size="sm"
+                              onClick={() =>
+                                handleExecute(message.sql || "", message.originalQuery || "")
+                              }
+                              disabled={loading}
+                            >
+                              {loading ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                "Execute SQL"
+                              )}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                       <div className="text-xs text-gray-500 mt-1">
                         {message.timestamp.toLocaleTimeString()}
@@ -409,22 +430,6 @@ export default function DatabaseAgent({
                   )}
                 </Button>
               </div>
-              {generatedSql && (
-                <div className="flex gap-2 mt-2">
-                  <Button
-                    onClick={handleExecute}
-                    disabled={loading}
-                    className="w-full"
-                  >
-                    {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    ) : (
-                      <Play className="w-4 h-4 mr-2" />
-                    )}
-                    Execute Generated Query
-                  </Button>
-                </div>
-              )}
             </div>
           )}
 
