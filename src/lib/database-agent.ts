@@ -34,11 +34,15 @@ export class DatabaseAgent {
   private prisma: PrismaClient;
   private ollama: Ollama;
   private schema: DatabaseSchema | null = null;
+  public databaseUrl: string;
+  public ollamaHost: string;
 
   constructor(
     databaseUrl: string,
     ollamaHost: string = "http://localhost:11434",
   ) {
+    this.databaseUrl = databaseUrl;
+    this.ollamaHost = ollamaHost;
     // Initialize Prisma with the provided database URL
     this.prisma = new PrismaClient({
       datasources: {
@@ -303,44 +307,95 @@ export class DatabaseAgent {
     return description;
   }
 
-  // Main query method
-  async query(
+  async generateSql(
     userQuery: string,
     model: string = "llama3.2:1b",
   ): Promise<string> {
-    try {
-      // Ensure we have the schema
-      const schema = await this.fetchDatabaseSchema();
-      const schemaDescription = this.generateSchemaDescription(schema);
+    const schema = await this.fetchDatabaseSchema();
+    const schemaDescription = this.generateSchemaDescription(schema);
 
-      // Create the prompt
-      const prompt = `
-You are a database expert assistant. You have access to the following database schema:
+    const prompt = `
+You are a database expert assistant. Based on the following database schema, write a single, executable SQL query to answer the user's question.
 
+- Only return the SQL query.
+- Do not add any explanation, commentary, or markdown formatting like \`\`\`sql.
+- Ensure the query is valid for a PostgreSQL database.
+
+Schema:
 ${schemaDescription}
 
 User Question: ${userQuery}
 
-Please provide a helpful response based on the database schema. If the user is asking for SQL queries, provide them. If they're asking about the structure, explain it clearly. If they're asking about relationships or data modeling, provide insights based on the schema.
+SQL Query:`;
 
-Response:`;
+    const response = await this.ollama.chat({
+      model: model,
+      messages: [{ role: "user", content: prompt }],
+    });
 
-      // Query Ollama
-      const response = await this.ollama.chat({
-        model: model,
-        messages: [
-          {
-            role: "user",
-            content: prompt,
-          },
-        ],
-      });
+    return response.message.content
+      .replace(/```sql/g, "")
+      .replace(/```/g, "")
+      .trim();
+  }
 
-      return response.message.content;
-    } catch (error) {
-      console.error("Error processing query:", error);
-      throw new Error("Failed to process query");
-    }
+  async explainSql(
+    sql: string,
+    model: string = "llama3.2:1b",
+  ): Promise<string> {
+    const prompt = `
+You are a database expert assistant. Explain the following SQL query in a single, concise sentence. Describe what it does from a business perspective, not the technical implementation.
+
+SQL Query:
+${sql}
+
+Explanation:`;
+
+    const response = await this.ollama.chat({
+      model: model,
+      messages: [{ role: "user", content: prompt }],
+    });
+
+    return response.message.content.trim();
+  }
+
+  async executeAndInterpret(
+    sql: string,
+    userQuery: string,
+    model: string = "llama3.2:1b",
+  ): Promise<string> {
+    const queryResult = await this.executeQuery(sql);
+    const schema = await this.fetchDatabaseSchema();
+    const schemaDescription = this.generateSchemaDescription(schema);
+
+    const prompt = `
+You are a database expert assistant.
+The user asked the following question: "${userQuery}".
+Based on this, the following SQL query was executed:
+\`\`\`sql
+${sql}
+\`\`\`
+The query returned the following JSON result:
+\`\`\`json
+${JSON.stringify(queryResult, null, 2)}
+\`\`\`
+The database schema is:
+${schemaDescription}
+
+Provide a comprehensive, user-friendly answer to the original question based on the query result.
+- If the result is a table of data, format it nicely using Markdown.
+- If the result is a single value, state it clearly.
+- Do not show the SQL query in your final response.
+- Explain the answer as if you are talking to a non-technical user.
+
+Answer:`;
+
+    const response = await this.ollama.chat({
+      model: model,
+      messages: [{ role: "user", content: prompt }],
+    });
+
+    return response.message.content;
   }
 
   // Execute SQL queries (use with caution)

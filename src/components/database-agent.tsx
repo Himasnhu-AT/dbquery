@@ -56,34 +56,58 @@ interface Message {
   timestamp: Date;
 }
 
-export default function DatabaseAgent() {
+interface DatabaseAgentProps {
+  databaseUrl: string;
+  ollamaHost: string;
+  initialModel: string;
+}
+
+export default function DatabaseAgent({
+  databaseUrl,
+  ollamaHost,
+  initialModel,
+}: DatabaseAgentProps) {
   const [query, setQuery] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [schema, setSchema] = useState<DatabaseSchema | null>(null);
-  const [selectedModel, setSelectedModel] = useState("llama3.2:1b");
+  const [selectedModel, setSelectedModel] = useState(initialModel);
   const [activeTab, setActiveTab] = useState<"chat" | "schema" | "execute">(
     "chat",
   );
+  const [generatedSql, setGeneratedSql] = useState<string | null>(null);
+  const [sqlExplanation, setSqlExplanation] = useState<string | null>(null);
 
   useEffect(() => {
     fetchSchema();
   }, []);
 
   const fetchSchema = async () => {
+    setLoading(true);
     try {
       const response = await fetch("/api/database-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "schema" }),
+        body: JSON.stringify({
+          action: "schema",
+          databaseUrl,
+          ollamaHost,
+        }),
       });
 
       if (response.ok) {
         const data = await response.json();
         setSchema(data.schema);
+      } else {
+        throw new Error("Failed to fetch schema");
       }
     } catch (error) {
       console.error("Error fetching schema:", error);
+      alert(
+        "Failed to fetch database schema. Please check your database connection.",
+      );
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -99,31 +123,55 @@ export default function DatabaseAgent() {
 
     setMessages((prev) => [...prev, userMessage]);
     setLoading(true);
+    setGeneratedSql(null);
+    setSqlExplanation(null);
 
     try {
-      const response = await fetch("/api/database-agent", {
+      // Step 1: Generate SQL
+      const generateSqlResponse = await fetch("/api/database-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query,
-          action: "query",
+          action: "generateSql",
           model: selectedModel,
+          databaseUrl,
+          ollamaHost,
         }),
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        const assistantMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          type: "assistant",
-          content: data.response,
-          timestamp: new Date(),
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
-      } else {
-        throw new Error("API request failed");
+      if (!generateSqlResponse.ok) {
+        throw new Error("Failed to generate SQL");
       }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { sql } = await generateSqlResponse.json();
+      setGeneratedSql(sql);
+
+      // Step 2: Explain SQL
+      const explainSqlResponse = await fetch("/api/database-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sql,
+          action: "explainSql",
+          model: selectedModel,
+          databaseUrl,
+          ollamaHost,
+        }),
+      });
+
+      if (!explainSqlResponse.ok) {
+        throw new Error("Failed to explain SQL");
+      }
+      const { explanation } = await explainSqlResponse.json();
+      setSqlExplanation(explanation);
+
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        type: "assistant",
+        content: `I've generated the following SQL query for your request:\n\n\`\`\`sql\n${sql}\n\`\`\`\n\nExplanation: ${explanation}\n\nWould you like me to execute this query?`,
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, assistantMessage]);
     } catch (error) {
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
@@ -135,6 +183,52 @@ export default function DatabaseAgent() {
     } finally {
       setLoading(false);
       setQuery("");
+    }
+  };
+
+  const handleExecute = async () => {
+    if (!generatedSql) return;
+
+    setLoading(true);
+    try {
+      const response = await fetch("/api/database-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query,
+          sql: generatedSql,
+          action: "executeAndInterpret",
+          model: selectedModel,
+          databaseUrl,
+          ollamaHost,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to execute and interpret query");
+      }
+
+      const { interpretation } = await response.json();
+      const assistantMessage: Message = {
+        id: (Date.now() + 2).toString(),
+        type: "assistant",
+        content: interpretation,
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, assistantMessage]);
+      setGeneratedSql(null);
+      setSqlExplanation(null);
+    } catch (error) {
+      const errorMessage: Message = {
+        id: (Date.now() + 2).toString(),
+        type: "assistant",
+        content:
+          "Sorry, I encountered an error executing or interpreting the query.",
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -315,6 +409,22 @@ export default function DatabaseAgent() {
                   )}
                 </Button>
               </div>
+              {generatedSql && (
+                <div className="flex gap-2 mt-2">
+                  <Button
+                    onClick={handleExecute}
+                    disabled={loading}
+                    className="w-full"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    ) : (
+                      <Play className="w-4 h-4 mr-2" />
+                    )}
+                    Execute Generated Query
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 

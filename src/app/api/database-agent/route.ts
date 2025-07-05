@@ -4,12 +4,9 @@ import { DatabaseAgent } from "@/lib/database-agent";
 const DATABASE_URL = process.env.DATABASE_URL;
 const OLLAMA_HOST = process.env.OLLAMA_HOST;
 
-if (!DATABASE_URL) {
-  throw new Error("NO DATABASE_URL present");
-}
-
 let agent: DatabaseAgent | null = null;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function convertBigIntToString(obj: any): any {
   if (typeof obj === "bigint") {
     return obj.toString();
@@ -23,27 +20,75 @@ function convertBigIntToString(obj: any): any {
   return obj;
 }
 
-function getAgent(): DatabaseAgent {
-  if (!agent) {
-    agent = new DatabaseAgent(DATABASE_URL!, OLLAMA_HOST);
+function getAgent(databaseUrl: string, ollamaHost: string): DatabaseAgent {
+  // Re-initialize agent if connection details change or if it's null
+  if (
+    !agent ||
+    agent.databaseUrl !== databaseUrl ||
+    agent.ollamaHost !== ollamaHost
+  ) {
+    agent = new DatabaseAgent(databaseUrl, ollamaHost);
   }
   return agent;
 }
 
 export async function POST(request: Request) {
   try {
-    const { query, action, model = "llama3.2:1b" } = await request.json();
+    const {
+      query,
+      action,
+      model = "llama3.2:1b",
+      sql,
+      databaseUrl,
+      ollamaHost,
+    } = await request.json();
 
-    if (!query && action !== "schema") {
+    if (!databaseUrl) {
+      return Response.json(
+        { error: "Database URL is required" },
+        { status: 400 },
+      );
+    }
+
+    const dbAgent = getAgent(databaseUrl, ollamaHost || OLLAMA_HOST);
+
+    if (
+      !query &&
+      action !== "schema" &&
+      action !== "execute" &&
+      action !== "executeAndInterpret"
+    ) {
       return Response.json({ error: "Query is required" }, { status: 400 });
     }
 
-    const dbAgent = getAgent();
-
     switch (action) {
-      case "query":
-        const response = await dbAgent.query(query, model);
-        return Response.json({ response });
+      case "generateSql":
+        const generatedSql = await dbAgent.generateSql(query, model);
+        return Response.json({ sql: generatedSql });
+
+      case "explainSql":
+        if (!sql) {
+          return Response.json(
+            { error: "SQL query is required for explanation" },
+            { status: 400 },
+          );
+        }
+        const explanation = await dbAgent.explainSql(sql, model);
+        return Response.json({ explanation });
+
+      case "executeAndInterpret":
+        if (!sql) {
+          return Response.json(
+            { error: "SQL query is required for execution and interpretation" },
+            { status: 400 },
+          );
+        }
+        const interpretation = await dbAgent.executeAndInterpret(
+          sql,
+          query,
+          model,
+        );
+        return Response.json({ interpretation });
 
       case "schema":
         const schema = await dbAgent.getSchemaAsJson();
